@@ -19,6 +19,7 @@ final class MusicController: ObservableObject {
     @Published var noArt = false        // у трека точно нет обложки, можно показывать нотку
     @Published var colors: [Color] = MusicController.defaultColors
     @Published var denied = false
+    @Published var webDenied = false      // браузер не разрешил смотреть адреса вкладок
     static let defaultColors: [Color] = [Color(red: 1, green: 0.35, blue: 0.6), Color(red: 0.45, green: 0.4, blue: 1)]
 
     private(set) var changedAt = Date.distantPast      // когда сменился трек: от этого момента печатается название
@@ -42,6 +43,7 @@ final class MusicController: ObservableObject {
         }
         web.busy = { [weak self] in self.map { $0.playing && $0.player != .web } ?? false }
         web.onChange = { [weak self] in self?.handle($0) }
+        web.onDenied = { [weak self] d in if let self, webDenied != d { webDenied = d } }
         web.onArt = { [weak self] in self?.webArt("Web|\($0)|\($1)", $2) }
         if Player.spotify.running { player = .spotify; refresh() }
         else if Player.music.running { player = .music; refresh() }
@@ -149,6 +151,7 @@ final class MusicController: ObservableObject {
         colors = Self.palette(img)
     }
     #if DEBUG
+    func fakeWeb(_ v: [String]) { web.fake(v[0], v[1], v[2], v[3] == "1") }
     func fakeArt(_ path: String) { if let t = track, let i = NSImage(contentsOfFile: path) { setArtwork(i, t.id) } }
     #endif
 

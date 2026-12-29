@@ -349,6 +349,10 @@ struct RootView: View {
                     Scrawl(text: "Врубить музыку", size: 12.5)
                         .padding(.horizontal, 18).padding(.vertical, 8).background(TornRect(corner: 13).fill(.white)).foregroundStyle(.black)
                 }.buttonStyle(Squish())
+                if music.webDenied {
+                    Text("Чтобы видеть музыку из браузера:\nНастройки → Автоматизация → Monobrow")
+                        .font(.system(size: 9)).multilineTextAlignment(.center).foregroundStyle(.orange)
+                }
             }
         }
     }

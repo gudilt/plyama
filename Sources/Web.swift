@@ -1,7 +1,7 @@
 import AppKit
 import CoreAudio
 
-/// Музыка из браузера: SoundCloud, YouTube Music и всё, что сообщает маку название и исполнителя.
+/// Музыка из браузера: SoundCloud, YouTube Music и другие музыкальные сайты (какие, решает Site.swift).
 /// Что играет, спрашиваем через системный osascript. Он работает, только пока браузер звучит (и немного после паузы).
 final class WebPlayer {
     struct Info: Equatable { var app = "", title = "", artist = "", playing = false }
@@ -17,6 +17,7 @@ final class WebPlayer {
 
     var onChange: ((Info?) -> Void)?
     var onArt: ((_ title: String, _ artist: String, _ image: Data) -> Void)?
+    var onDenied: ((Bool) -> Void)?
     var busy: () -> Bool = { false }      // уже играет Spotify или Apple Music, браузер не нужен
     private var helper: Process?, tail = Data(), last: Info?, quiet = Date(), timer: Timer?
 
@@ -136,7 +137,7 @@ final class WebPlayer {
     }
 
     private func stop() {
-        let h = helper; helper = nil; h?.terminate()
+        let h = helper; helper = nil; h?.terminate(); now = nil; asking = ""
         tell(nil)
     }
 
@@ -146,12 +147,53 @@ final class WebPlayer {
             let line = tail[tail.startIndex..<i]; tail = Data(tail[tail.index(after: i)...])
             guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
             let t = o["title"] as? String ?? "", a = o["artist"] as? String ?? ""
-            if let b64 = o["art"] as? String { if let d = Data(base64Encoded: b64) { onArt?(t, a, d) }; continue }
+            if let b64 = o["art"] as? String {
+                if let d = Data(base64Encoded: b64) { art = (t + "|" + a, d); if last?.title == t, last?.artist == a { onArt?(t, a, d) } }
+                continue
+            }
             // Без исполнителя это не музыка, а какой-нибудь ролик или звонок.
-            guard let b = Self.browser(o["app"] as? String ?? ""), !t.isEmpty, !a.isEmpty else { tell(nil); continue }
-            tell(Info(app: b, title: t, artist: a, playing: o["playing"] as? Bool ?? false))
+            guard let b = Self.browser(o["app"] as? String ?? ""), !t.isEmpty, !a.isEmpty else { now = nil; tell(nil); continue }
+            sift(o["app"] as? String ?? "", Info(app: b, title: t, artist: a, playing: o["playing"] as? Bool ?? false))
         }
     }
+
+    // MARK: Музыка или просто ролик
+
+    private let queue = DispatchQueue(label: "monobrow.site")
+    private var now: Info?, good: [String] = [], bad = "", asking = "", art: (key: String, data: Data)?
+    private func sift(_ id: String, _ i: Info) {
+        now = i
+        let key = id + "|" + i.title + "|" + i.artist
+        // Узнанные треки помним: на паузе сайт убирает название из заголовка вкладки.
+        if good.contains(key) { asking = ""; tell(i); return }
+        if bad == key { tell(nil); return }
+        guard asking != key, i.playing || last != nil else { return }      // чужая пауза нам не интересна
+        asking = key; ask(id, i, key, 0)
+    }
+    private func ask(_ id: String, _ i: Info, _ key: String, _ n: Int) {
+        queue.async { [weak self] in
+            let a = Site.ask(id, i.app, i.title, last: n >= 4)
+            #if DEBUG
+            NSLog("SITE %@ попытка %d: %@", i.title, n, "\(a)")
+            #endif
+            DispatchQueue.main.async {
+                guard let self, self.asking == key else { return }
+                guard let now = self.now, now.title == i.title, now.artist == i.artist else { self.asking = ""; return }
+                if a == .unsure { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if self.asking == key { self.ask(id, i, key, n + 1) } }; return }
+                self.asking = ""
+                self.onDenied?(a == .denied)
+                // Не разрешили или спросили на паузе: это ещё не ответ, спросим снова при следующем событии.
+                if a == .music { self.good = (self.good + [key]).suffix(50) } else if a == .other, now.playing { self.bad = key }
+                self.tell(a == .music ? now : nil)
+                if a == .music, let p = self.art, p.key == now.title + "|" + now.artist { self.onArt?(now.title, now.artist, p.data) }
+            }
+        }
+    }
+
+    #if DEBUG
+    /// Как будто браузер сообщил, что играет. Вкладки при этом спрашиваются настоящие.
+    func fake(_ id: String, _ title: String, _ artist: String, _ on: Bool) { helper?.terminate(); helper = nil; sift(id, Info(app: Self.browser(id) ?? id, title: title, artist: artist, playing: on)) }
+    #endif
 
     private func tell(_ i: Info?) { if i != last { last = i; onChange?(i) } }
 

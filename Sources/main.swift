@@ -403,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }, forMode: .common)
                 return
             }
+            if c.hasPrefix("web:") { music.fakeWeb(c.dropFirst(4).split(separator: "~", omittingEmptySubsequences: false).map(String.init)); return }
             if c.hasPrefix("art:") { music.fakeArt(String(c.dropFirst(4))); return }
             if c.hasPrefix("dragtest:") { dragTest(String(c.dropFirst(9))); return }
             if c.hasPrefix("add:") { shelf.add([URL(fileURLWithPath: String(c.dropFirst(4)))]); return }

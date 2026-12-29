@@ -22,7 +22,7 @@ cat > "$APP"/Contents/Info.plist <<'P'
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>Чтобы показывать обложку и переключать треки прямо из чёлки.</string>
+<key>NSAppleEventsUsageDescription</key><string>Чтобы показывать и переключать треки прямо из чёлки. В браузере бровь смотрит только адреса и названия вкладок, чтобы отличить музыку от роликов.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Чтобы точки в чёлке прыгали в такт музыке. Звук не записывается и никуда не отправляется.</string>
 </dict></plist>
 P

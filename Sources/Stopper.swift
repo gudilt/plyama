@@ -6,10 +6,24 @@ import ApplicationServices
 enum Stopper {
     static var allowed: Bool { AXIsProcessTrusted() }
 
+    /// Первый запуск из «Программ»: просим доступ сразу, иначе на громкость и яркость вылезает и пляма, и родная плашка мака.
+    static func firstRun() {
+        var here = Bundle.main.bundlePath.hasPrefix("/Applications/")
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MONOBROW_FIRST"] != nil { here = true }
+        #endif
+        guard here, Knobs.on else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { ask() }      // пусть сначала покажется пляма
+    }
+
     /// Нет разрешения: мак один раз сам спросит, дальше не пристаём.
     static func ask() {
         guard !allowed, !UserDefaults.standard.bool(forKey: "askedAccess") else { return }
         UserDefaults.standard.set(true, forKey: "askedAccess")
+        #if DEBUG
+        NSLog("ASK просим доступ")
+        if ProcessInfo.processInfo.environment["MONOBROW_FIRST"] != nil { return }      // проверка без настоящего окна
+        #endif
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
 

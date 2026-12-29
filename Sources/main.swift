@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Mac.shared.onHot = { [weak self] in self?.model.show(.hot, for: 3.5) }
         Mac.shared.watch()
         watchPower()
-        Autostart.firstRun()
+        Autostart.firstRun(); Stopper.firstRun()
         if !Autostart.byLogin { peek() }
         #if DEBUG
         debugHooks()

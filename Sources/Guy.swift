@@ -80,7 +80,7 @@ final class Guy: ObservableObject {
             try? await Task.sleep(for: .seconds(rest))
             rest = small ? Double.random(in: 28...50) : Double.random(in: 9...18)         // а дальше подолгу тупит
             guard !Task.isCancelled else { return }
-            if asleep || act != nil { continue }
+            if asleep || act != nil || (small && Pulse.shared.resting) { continue }
             if bag.isEmpty { bag = (small ? Self.tiny : Act.allCases.filter { ![.finger, .sew, .dance, .rage].contains($0) }).shuffled() }
             let a = mustSew ? .sew : bag.removeLast()
             if a == .dance, !playing { continue }      // без музыки не танцует
@@ -138,6 +138,7 @@ final class Guy: ObservableObject {
             lastFate[a] = fate
         }
         start = Date(); seed += 1; act = a
+        if small { Pulse.shared.lively = a != nil }
         #if KENT
         puff()
         #endif

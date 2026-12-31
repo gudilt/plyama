@@ -9,10 +9,9 @@ struct GuyView: View {
     var loud: () -> Double = { 0 }      // для ора: насколько громко прямо сейчас
     @State private var goo = Goo()
     @AppStorage("eco") private var eco = false
-    /// Как часто рисовать; nil = на полной частоте экрана. Мелкий торчит на экране часами, поэтому ему хватит и половины.
+    /// Как часто рисовать; nil = на полной частоте экрана. Мелкого ведёт Pulse: он торчит на экране часами, поэтому ему хватит и половины.
     private var pace: Double? {
         if show != nil { return 1.0 / 60 }
-        if small { return eco ? 1.0 / 30 : 1.0 / 60 }
         if guy.asleep, !catching { return 1.0 / 30 }
         return eco ? 1.0 / 60 : nil
     }
@@ -20,30 +19,32 @@ struct GuyView: View {
     var body: some View {
         GeometryReader { geo in
             let f = geo.frame(in: .global)
-            TimelineView(.animation(minimumInterval: pace)) { tl in
-                Canvas { ctx, size in
-                    // Мельче, чем окошко, чтобы было куда тянуться.
-                    let z = small ? 0.4 : show == .scream || catching ? 1 : show != nil ? 0.86 : 0.8
-                    var c = ctx; c.scaleBy(x: z, y: z)
-                    var s = Scene(ctx: c, goo: goo, w: size.width / z, floor: (size.height - (small || (show != nil && show != .scream) ? 4 : 12)) / z); s.small = small
-                    s.t = tl.date.timeIntervalSinceReferenceDate
-                    s.at = tl.date.timeIntervalSince(guy.start)
-                    s.act = guy.act; s.from = guy.from; s.to = guy.to; s.travel = guy.travel; s.seed = guy.seed; s.fate = guy.fate
-                    s.idle = guy.idle; s.asleep = guy.asleep; s.wound = guy.cutAt.map { tl.date.timeIntervalSince($0) } ?? -1; s.sewn = guy.sewnAt.map { tl.date.timeIntervalSince($0) } ?? -1
-                    s.beat = guy.playing ? Double(Beat.shared.level ?? Float(max(0, sin(s.t * 10)))) : 0
-                    s.show = show; s.level = show == .scream ? loud() : model.level; s.muted = model.muted
-                    s.heat = catching || show != nil ? 0 : Mac.shared.heat; s.tired = catching || show != nil ? 0 : Mac.shared.tired; s.panic = small && model.hurry
-                    #if KENT
-                    s.high = Guy.high(tl.date)
-                    #endif
-                    let m = cursor()
-                    s.near = catching ? model.near(m) : 0
-                    s.grab = catching ? model.grabbed.map { tl.date.timeIntervalSince($0) } : nil
-                    s.mouse = CGPoint(x: (m.x - model.windowFrame.minX - f.minX) / z, y: (model.windowFrame.maxY - f.minY - m.y) / z)
-                    s.draw(catching: catching)
-                    if catching { logFrame(s.t, s.near, goo) }
-                }
-            }
+            if small, show == nil { Paced { picture($0, f) } } else { TimelineView(.animation(minimumInterval: pace)) { picture($0.date, f) } }
+        }
+    }
+
+    private func picture(_ now: Date, _ f: CGRect) -> some View {
+        Canvas { ctx, size in
+            // Мельче, чем окошко, чтобы было куда тянуться.
+            let z = small ? 0.4 : show == .scream || catching ? 1 : show != nil ? 0.86 : 0.8
+            var c = ctx; c.scaleBy(x: z, y: z)
+            var s = Scene(ctx: c, goo: goo, w: size.width / z, floor: (size.height - (small || (show != nil && show != .scream) ? 4 : 12)) / z); s.small = small
+            s.t = now.timeIntervalSinceReferenceDate
+            s.at = now.timeIntervalSince(guy.start)
+            s.act = guy.act; s.from = guy.from; s.to = guy.to; s.travel = guy.travel; s.seed = guy.seed; s.fate = guy.fate
+            s.idle = guy.idle; s.asleep = guy.asleep || (small && show == nil && Pulse.shared.resting); s.wound = guy.cutAt.map { now.timeIntervalSince($0) } ?? -1; s.sewn = guy.sewnAt.map { now.timeIntervalSince($0) } ?? -1
+            s.beat = guy.playing ? Double(Beat.shared.level ?? Float(max(0, sin(s.t * 10)))) : 0
+            s.show = show; s.level = show == .scream ? loud() : model.level; s.muted = model.muted
+            s.heat = catching || show != nil ? 0 : Mac.shared.heat; s.tired = catching || show != nil ? 0 : Mac.shared.tired; s.panic = small && model.hurry
+            #if KENT
+            s.high = Guy.high(now)
+            #endif
+            let m = cursor()
+            s.near = catching ? model.near(m) : 0
+            s.grab = catching ? model.grabbed.map { now.timeIntervalSince($0) } : nil
+            s.mouse = CGPoint(x: (m.x - model.windowFrame.minX - f.minX) / z, y: (model.windowFrame.maxY - f.minY - m.y) / z)
+            s.draw(catching: catching)
+            if catching { logFrame(s.t, s.near, goo) }
         }
     }
 }

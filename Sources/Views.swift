@@ -44,19 +44,15 @@ struct Squish: ButtonStyle {
 }
 
 /// «Трек играет»: три точки по очереди плавно вытягиваются в высоту.
-/// Если слышен плеер, тянутся под бас (см. Beat), иначе анимацию крутит Core Animation.
+/// Если слышен плеер, тянутся под бас (см. Beat). Двигаются в такт с плямой (см. Pulse).
 struct PlayingDots: NSViewRepresentable {
     let color: Color
-    @AppStorage("eco") private var eco = false
     func makeNSView(context: Context) -> V { V() }
-    func updateNSView(_ v: V, context: Context) { v.paint(NSColor(color).cgColor); v.eco = eco }
+    func updateNSView(_ v: V, context: Context) { v.paint(NSColor(color).cgColor) }
 
     final class V: NSView {
         private let dots = (0..<3).map { _ in CALayer() }
         private let fat: [CGFloat] = [5.8, 4.2, 6.6], drop: [CGFloat] = [0.9, -1.1, 0.5], turn: [CGFloat] = [-0.24, 0.2, -0.1]   // все разные и кривые
-        private var live = false, shown = 0.0
-        /// Экономим: не чаще 30 раз в секунду, без досчитывания кадров между ними.
-        var eco = false { didSet { if eco != oldValue, !live { calm() } } }
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
@@ -70,47 +66,27 @@ struct PlayingDots: NSViewRepresentable {
             }
             setAccessibilityElement(true)
             setAccessibilityLabel("Трек играет")
-            calm()
         }
 
+        private var joined = false
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            Beat.shared.sink = { [weak self] in self?.show($0) }
+            let on = window != nil
+            if on { Pulse.shared.dots = { [weak self] in self?.show() } }
+            if on != joined { joined = on; if on { Pulse.shared.join() } else { Pulse.shared.leave() } }
         }
 
-        /// Под живой звук; nil = звука не слышно, качаемся сами по себе.
-        private func show(_ levels: [Float]?) {
-            guard let levels else { if live { calm() }; return }
-            if !live { live = true; dots.forEach { $0.removeAnimation(forKey: "stretch") } }
-            if eco, CACurrentMediaTime() - shown < 0.03 { return }
-            shown = CACurrentMediaTime()
-            CATransaction.begin()
-            CATransaction.setDisableActions(eco)
-            CATransaction.setAnimationDuration(0.07)   // сглаживает шаги между кусками звука
-            CATransaction.setAnimationTimingFunction(.init(name: .linear))
-            for (i, l) in levels.enumerated() where i < dots.count { dots[i].bounds.size.height = fat[i] + 5 * CGFloat(l) }
-            CATransaction.commit()
-        }
-
-        /// Кружок плавно вытягивается вверх-вниз и сжимается обратно. Ширина не меняется,
-        /// а края остаются круглыми, потому что растёт высота слоя, а не его масштаб.
-        private func calm() {
-            live = false
+        /// Кружок вытягивается вверх-вниз. Ширина не меняется, а края остаются круглыми, потому что растёт высота слоя, а не его масштаб.
+        /// Слышим плеер: тянутся под бас, нет: качаются сами, каждая следующая чуть опаздывает.
+        private func show() {
+            let levels = Beat.shared.levels, t = Pulse.shared.now.timeIntervalSinceReferenceDate, rest = Pulse.shared.resting
+            CATransaction.begin(); CATransaction.setDisableActions(true)
             for (i, d) in dots.enumerated() {
-                d.bounds.size.height = fat[i]
-                let a = CABasicAnimation(keyPath: "bounds.size.height")
-                a.fromValue = fat[i]
-                a.toValue = fat[i] + 4
-                a.duration = 0.9
-                a.autoreverses = true
-                a.timingFunction = CAMediaTimingFunction(controlPoints: 0.37, 0, 0.63, 1)
-                a.timeOffset = 1.8 - Double(i) * 0.3   // каждая следующая чуть опаздывает
-                a.repeatCount = .infinity
-                a.isRemovedOnCompletion = false
-                if eco { a.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30) }
-                d.add(a, forKey: "stretch")
+                let up = rest ? 0 : levels.map { 5 * CGFloat($0[i]) } ?? 2 - 2 * cos((t - Double(i) * 0.3) / 1.8 * 2 * .pi)
+                let h = fat[i] + (up * 4).rounded() / 4      // мельче четверти точки не видно, слой не трогаем
+                if d.bounds.size.height != h { d.bounds.size.height = h }
             }
+            CATransaction.commit()
         }
         required init?(coder: NSCoder) { fatalError() }
         override func hitTest(_ p: NSPoint) -> NSView? { nil }
@@ -154,6 +130,7 @@ struct RootView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.78), value: s)
         .environment(\.colorScheme, .dark)
         .onReceive(music.$playing) { tiny.playing = $0 }
+        .onReceive(Pulse.shared.$resting.removeDuplicates().dropFirst()) { _ in tiny.begin(nil, wander: false) }
     }
 
     @ViewBuilder private func content(_ s: CGSize) -> some View {
@@ -217,6 +194,11 @@ struct RootView: View {
                 Spacer()
                 switch model.toast {
                 case .charging(let p), .unplugged(let p): Scrawl(text: "\(p)%", size: 13).foregroundStyle(.white)
+                case .volume, .light:
+                    HStack(spacing: 3) {
+                        Doodle(model.toast == .light ? .sun : model.muted || model.level < 0.005 ? .hush : .sound).frame(width: 14, height: 14).opacity(0.8)
+                        Scrawl(text: "\(Int((model.level * 100).rounded()))%", size: 11.5, weight: .heavy).opacity(model.muted ? 0.35 : 1)
+                    }.foregroundStyle(.white)
                 default:
                     if model.counting { TimeTag(timing: timing) } else if model.wings, !model.tucked {
                         PlayingDots(color: Color(white: 0.6)).frame(width: 28, height: 24)
@@ -227,7 +209,9 @@ struct RootView: View {
             .padding(.horizontal, 9)
             .frame(height: model.notch.height)
             .overlay(alignment: .leading) {
-                if model.tucked, model.counting, model.toast == nil {
+                if model.knob {
+                    GuyView(model: model, guy: popup, small: true, show: model.toast?.show).frame(width: NotchModel.gauge).transition(.opacity).allowsHitTesting(false)
+                } else if model.tucked, model.counting, model.toast == nil {
                     Doodle(.clock).frame(width: 17, height: 17).foregroundStyle(.white.opacity(0.6)).padding(.leading, 13).transition(.opacity)
                 } else if model.winged, !model.tucked, model.toast == nil || model.toast == .track {
                     GuyView(model: model, guy: tiny, small: true).frame(width: NotchModel.wing).padding(.leading, 3).task { await tiny.live() }.transition(.opacity).allowsHitTesting(false).accessibilityLabel("Пляма слушает музыку")
@@ -235,12 +219,12 @@ struct RootView: View {
             }
             Group {
                 switch model.toast {
-                case .volume, .light, .hot, .low: popped
+                case .hot, .low: popped
                 case .track:
                     if let t = music.track { HStack(spacing: 7) { TypedScrawl(text: t.title, size: 12, since: music.changedAt, delay: 0.15).layoutPriority(1); TypedScrawl(text: t.artist, size: 11, weight: .medium, since: music.changedAt, delay: 0.15).opacity(0.6) } }
                 case .charging: Scrawl(text: "Электричество", size: 12.5)
                 case .unplugged: Scrawl(text: "Э, куда розетку", size: 12.5)
-                case nil: EmptyView()
+                case .volume, .light, nil: EmptyView()
                 }
             }
             .font(.system(size: 12, design: .rounded)).foregroundStyle(.white).lineLimit(1)
@@ -252,11 +236,10 @@ struct RootView: View {
     private var popped: some View {
         let t = model.toast
         return HStack(spacing: 0) {
-            Doodle(t == .light ? .sun : t == .hot ? .bolt : t == .volume ? (model.muted || model.level < 0.005 ? .hush : .sound) : .plug).frame(width: 22, height: 22).opacity(0.8).frame(width: 48, alignment: .leading)
-            GuyView(model: model, guy: popup, show: t?.show ?? .volume)
+            Doodle(t == .hot ? .bolt : .plug).frame(width: 22, height: 22).opacity(0.8).frame(width: 48, alignment: .leading)
+            GuyView(model: model, guy: popup, show: t?.show ?? .low)
             Group {
                 if case .low(let p) = t { Scrawl(text: "\(p)%", size: 15, weight: .heavy).foregroundStyle(.red) }
-                else if t == .volume || t == .light { Scrawl(text: "\(Int((model.level * 100).rounded()))%", size: 15, weight: .heavy).opacity(model.muted ? 0.35 : 1) }
             }.frame(width: 48, alignment: .trailing)
         }.frame(height: 60)
     }

@@ -97,8 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         music.$playing.combineLatest(music.$track).sink { [weak self] p, t in self?.updateWings(playing: p, has: t != nil) }.store(in: &bag)
         music.$playing.removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.updateBeat() } }.store(in: &bag)
         let ws = NSWorkspace.shared.notificationCenter
-        ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = true; self?.updateBeat() }
-        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = false; self?.updateBeat() }
+        ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = true; Pulse.shared.dark = true; self?.updateBeat() }
+        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.screenAsleep = false; Pulse.shared.dark = false; self?.updateBeat() }
         model.$expanded.combineLatest(model.$dragActive, model.$munchStart).map { $0 || $1 || $2 != nil }.removeDuplicates().sink { [weak self] on in if let v = self?.panel.contentView { HoverTracker.shared.run(on, in: v) } }.store(in: &bag)
         music.$playing.removeDuplicates().sink { [weak self] in self?.guy.playing = $0 }.store(in: &bag)
         timing.onRing = { [weak self] on in
@@ -112,6 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if l == nil, model.tab == .timer { model.tab = .face }
             model.hurry = l.map { $0 <= 10 } ?? false
         }.store(in: &bag)
+        let front = NSWorkspace.shared.frontmostApplication
+        model.gaming = Game.check(front)
+        ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, a != .current else { return }
+            self?.model.gaming = Game.check(a)
+        }
+        Pulse.shared.onRest = { [weak self] in self?.updateBeat() }
         timing.watch()
         clip.watch()
         Knobs.shared.onVolume = { [weak self] v, mute in self?.model.show(.volume, level: v, muted: mute) }
@@ -131,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Открыли прогу руками: чёлка на пару секунд раскрывается, чтобы было видно, что живая.
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool { peek(); return false }
     private func peek() {
+        guard !model.gaming else { return }
         holdUntil = Date().addingTimeInterval(2.5)
         if !model.expanded { expand() }
         tick()
@@ -149,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Мышь
 
     private func mouse(_ type: NSEvent.EventType) {
+        Pulse.shared.wake()
         switch type {
         case .leftMouseDown: dragCount = dragBoard.changeCount; fileDrag = false; awake(false); knock()
         case .leftMouseDragged:
@@ -202,9 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             outsideSince = nil
             if insideSince == nil {
                 insideSince = now
-                if !model.expanded { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+                if !model.expanded, !model.gaming { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
             }
-            if !held, !model.expanded, !model.eating, !model.ringing, !model.knob, NSEvent.pressedMouseButtons == 0 {
+            if !held, !model.expanded, !model.eating, !model.ringing, !model.knob, !model.gaming, NSEvent.pressedMouseButtons == 0 {
                 set(\.hovering, true)
                 if now.timeIntervalSince(insideSince!) > 0.16 { expand() }
             }
@@ -239,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Слушаем плеер, только пока он играет и экран не спит.
     private func updateBeat() {
-        Beat.shared.listen(to: music.playing && Beat.enabled && !screenAsleep && !model.tucked ? music.sound : nil)
+        Beat.shared.listen(to: music.playing && Beat.enabled && !screenAsleep && !model.tucked && !Pulse.shared.resting ? music.sound : nil)
     }
 
     /// На паузе сворачиваемся. Полсекунды запаса, чтобы не дёргаться при переключении трека.
@@ -274,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let was = plugged, was != now { Knobs.shared.cabled(); model.show(now ? .charging(pct) : .unplugged(pct)) }
         plugged = now
         let m = Mac.shared, step = [5, 10, 20].first { pct <= $0 } ?? 100      // садится: на 20, 10 и 5 процентах вылезает полудохлый
-        m.battery = pct; m.plugged = now
+        m.battery = pct; m.plugged = now; Pulse.shared.tune()
         if now { lowStep = 100 } else if step < lowStep { lowStep = step; if Mac.moods { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.model.show(.low(pct), for: 4) } } }
     }
 
@@ -386,6 +395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if c == "clipdump" { NSLog("CLIP %d: %@", clip.items.count, clip.items.map { i in switch i.what { case .text(let t): "т:" + t.prefix(20); case .files(let u): "ф:" + u.map(\.lastPathComponent).joined(separator: "+") } }.joined(separator: " | ")); return }
             if c == "trust" { NSLog("TRUST %@", Stopper.allowed ? "да" : "нет"); return }
             if c == "shut" { timing.shut(); return }
+            if c.hasPrefix("game:") { model.gaming = c.hasSuffix("1"); return }
+            if c.hasPrefix("idle!") { Pulse.shared.fakeIdle = Double(c.dropFirst(5)); return }
             if c == "poke" { guy.poke(); return }
             if c.hasPrefix("vol:") { model.show(.volume, level: Double(c.dropFirst(4))!); return }
             if c == "mute" { model.show(.volume, level: 0.5, muted: true); return }

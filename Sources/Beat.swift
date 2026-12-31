@@ -5,10 +5,13 @@ import CoreAudio
 /// Ничего не записывает: из каждого куска остаётся одно число, сам звук выбрасывается.
 final class Beat {
     static let shared = Beat()
-    /// Высоты трёх точек 0…1 или nil, если звука не слышно (нет разрешения или тишина).
-    var sink: (([Float]?) -> Void)?
-    /// Последний уровень баса, nil если звука не слышно. Только главный поток.
-    private(set) var level: Float?
+    /// Высоты трёх точек 0…1 или nil, если звука не слышно (нет разрешения или тишина). Главный поток забирает их сам, когда рисует, будить его на каждый кусок звука незачем.
+    var levels: [Float]? { lock.withLock { heard } }
+    /// Последний уровень баса, nil если звука не слышно.
+    var level: Float? { levels?.first }
+    private let lock = NSLock()
+    private var heard: [Float]?
+    private func hear(_ v: [Float]?) { lock.withLock { heard = v } }
 
     private let queue = DispatchQueue(label: "monobrow.beat", qos: .userInteractive)
     private var tap = AudioObjectID(kAudioObjectUnknown), device = AudioObjectID(kAudioObjectUnknown)
@@ -17,7 +20,6 @@ final class Beat {
     private var meter = BeatMeter()
     private var history: [Float] = []
     private var silent: Double = 0, hearing = false
-    private var lastSent: [Float] = [0, 0, 0]
 
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "beat") as? Bool ?? true }
@@ -62,7 +64,7 @@ final class Beat {
         ]
         guard check(AudioHardwareCreateAggregateDevice(agg as CFDictionary, &device), "device") else { stop(); return }
         // Куски побольше: реже просыпаемся, меньше жрём.
-        var frames: UInt32 = 1024
+        var frames: UInt32 = 2048
         addr = Self.address(kAudioDevicePropertyBufferFrameSize)
         AudioObjectSetPropertyData(device, &addr, 0, nil, 4, &frames)
 
@@ -87,7 +89,7 @@ final class Beat {
         if now != hearing {
             hearing = now
             NSLog("Monobrow beat: \(now ? "слышу звук" : "тишина")")
-            if !now { DispatchQueue.main.async { self.level = nil; self.sink?(nil) } }
+            if !now { hear(nil) }
         }
         guard hearing else { return }
 
@@ -96,9 +98,7 @@ final class Beat {
         let lag = max(1, Int((0.06 / dt).rounded()))
         if history.count > lag * 2 + 1 { history.removeFirst(history.count - lag * 2 - 1) }
         let out = (0..<3).map { i -> Float in let j = history.count - 1 - i * lag; return j >= 0 ? history[j] : 0 }
-        guard zip(out, lastSent).contains(where: { abs($0 - $1) > 0.04 }) else { return }
-        lastSent = out
-        DispatchQueue.main.async { self.level = out[0]; self.sink?(out) }
+        hear(out)
     }
 
     private func stop() {
@@ -108,8 +108,7 @@ final class Beat {
         }
         if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
         proc = nil; device = AudioObjectID(kAudioObjectUnknown); tap = AudioObjectID(kAudioObjectUnknown)
-        hearing = false
-        DispatchQueue.main.async { self.level = nil; self.sink?(nil) }
+        hearing = false; hear(nil)
     }
 
     private func check(_ s: OSStatus, _ what: String) -> Bool {
